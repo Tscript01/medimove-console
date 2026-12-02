@@ -201,6 +201,13 @@ const actionNotice = ref<string | null>(null)
 const confirmButton = ref<HTMLButtonElement | null>(null)
 let actionTrigger: HTMLElement | null = null
 
+const automation = useDispatchAutomation({
+  isManualLocked: (bookingId) =>
+    selectedId.value === bookingId || activeAction.value !== null || pendingAction.value !== null,
+  onMutated: () => loadQueue()
+})
+const automationBusy = computed(() => automation.isBusy(selectedId.value))
+
 const candidateLimit = ref('')
 const ttlSeconds = ref('')
 const assignmentReason = ref('')
@@ -211,7 +218,10 @@ const contactTemplate = ref<DispatchContactTemplate>('STATUS_UPDATE')
 
 const bookingStatus = computed(() => booking.value?.status ?? null)
 const actionDisabled = computed(() =>
-  !online.value || activeAction.value !== null || pendingAction.value !== null
+  !online.value
+  || activeAction.value !== null
+  || pendingAction.value !== null
+  || automationBusy.value
 )
 const canOffer = computed(() => bookingStatus.value === 'REQUESTED' || bookingStatus.value === 'OFFERED')
 const canRetry = computed(() => bookingStatus.value === 'OFFERED')
@@ -692,8 +702,8 @@ onMounted(() => {
             <li>
               <span class="mm-flow__step">2</span>
               <div>
-                <strong>Send offers or assign a crew</strong>
-                <p>Offers notify eligible crew. Manual assignment is a dispatcher override.</p>
+                <strong>Offer automatically or take control</strong>
+                <p>Automatic dispatch sends offers and retries. Manual assignment is a dispatcher override.</p>
               </div>
             </li>
             <li>
@@ -707,6 +717,118 @@ onMounted(() => {
           <p class="mm-operator-guide__rule">
             An offer is not an assignment. A request becomes <strong>ACCEPTED</strong> only when
             crew accepts or a dispatcher assigns.
+          </p>
+        </section>
+
+        <section
+          class="mm-card mm-automation"
+          aria-labelledby="dispatch-automation-title"
+          :aria-busy="automation.checking.value"
+        >
+          <div class="mm-automation__header">
+            <div>
+              <h2 id="dispatch-automation-title" class="mm-card__title">Automatic dispatch</h2>
+              <p class="mm-muted">
+                Keep the emergency queue moving without auto-assigning anyone. The server still
+                requires crew acceptance, and manual assignment remains a dispatcher override.
+              </p>
+            </div>
+            <span
+              class="mm-badge"
+              :class="`mm-badge--${automation.status.value.tone}`"
+              role="status"
+              aria-live="polite"
+            >
+              {{ automation.status.value.label }}
+            </span>
+          </div>
+
+          <div class="mm-automation__options">
+            <label class="mm-toggle">
+              <input
+                v-model="automation.autoOffer.value"
+                type="checkbox"
+                :disabled="!online"
+              />
+              <span>
+                <strong>Send offers for new requests</strong>
+                <small>
+                  Sends a normal offer round for REQUESTED requests, including ones already waiting
+                  when you turn this on. Uses the server’s default crew count and offer lifetime.
+                </small>
+              </span>
+            </label>
+
+            <label class="mm-toggle">
+              <input
+                v-model="automation.autoRetry.value"
+                type="checkbox"
+                :disabled="!online"
+              />
+              <span>
+                <strong>Retry when offers expire</strong>
+                <small>
+                  Retries an OFFERED request only when no offer is live. The server escalates it
+                  after the round limit or when no eligible crew remain.
+                </small>
+              </span>
+            </label>
+          </div>
+
+          <div class="mm-automation__actions">
+            <button
+              class="mm-btn mm-btn--secondary"
+              type="button"
+              :disabled="!online || !automation.enabled.value || automation.checking.value"
+              @click="automation.runCheck"
+            >
+              {{ automation.checking.value ? 'Checking…' : 'Check now' }}
+            </button>
+            <p class="mm-muted">
+              Turning either option on checks immediately, then every 12 seconds while this dispatch
+              page is open. The choice is saved for this operator in this browser. It never assigns a
+              crew without acceptance.
+            </p>
+          </div>
+
+          <p v-if="!online" class="mm-notice mm-notice--warning" role="status">
+            Automatic dispatch is paused while offline. It resumes when the connection returns.
+          </p>
+          <p v-else-if="automation.leaderElsewhere.value" class="mm-notice mm-notice--warning" role="status">
+            Another console tab is running automatic dispatch. Only one tab acts at a time to avoid
+            duplicate rounds.
+          </p>
+          <p v-else-if="automation.lastError.value" class="mm-notice mm-notice--error" role="alert">
+            {{ errorMessage(automation.lastError.value, 'The automatic check failed.') }}
+          </p>
+          <p class="mm-automation__meta">
+            Last server check:
+            <strong>{{ automation.lastCheckedAt.value ? formatTimestamp(automation.lastCheckedAt.value) : 'Not yet' }}</strong>
+          </p>
+
+          <div class="mm-automation__log" aria-live="polite">
+            <h3>Automation activity</h3>
+            <ul v-if="automation.events.value.length">
+              <li v-for="event in automation.events.value" :key="event.id">
+                <span class="mm-badge" :class="`mm-badge--${event.tone}`">
+                  {{ event.action === 'offer' ? 'Offer' : 'Retry' }}
+                </span>
+                <strong class="mm-mono">{{ event.reference }}</strong>
+                <span>{{ event.message }}</span>
+                <time :datetime="event.at">{{ formatTimestamp(event.at) }}</time>
+              </li>
+            </ul>
+            <p v-else class="mm-muted">
+              No automatic actions in this tab yet. Activity appears here only after a real server
+              response and clears on reload.
+            </p>
+          </div>
+
+          <p class="mm-backend-gap">
+            BOUNDARY: this automation runs in the browser because the documented backend has no
+            background scheduler or auto-dispatch worker. The tab lock only coordinates this
+            browser, so keep one console running automation per state. Move this behaviour to the
+            backend before relying on it while no dispatcher has this page open.
           </p>
         </section>
 
@@ -973,6 +1095,10 @@ onMounted(() => {
                 </span>
                 <span v-if="errorDetail(actionError)" class="mm-mono">{{ errorDetail(actionError) }}</span>
               </div>
+              <p v-if="automationBusy" class="mm-notice mm-notice--warning" role="status">
+                Automatic dispatch is working on this request. The controls re-enable when the
+                server responds.
+              </p>
 
               <section
                 v-if="pendingAction"

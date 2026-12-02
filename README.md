@@ -21,6 +21,10 @@ original backend/mobile folders. See `reference/README.md`.
   filtered queue, request detail drawer (status trail, offers, trip fixes and
   server ETA), ranked candidates, available vehicles, offer rounds, retry,
   manual assign/reassign, escalation and approved-template contact.
+- Optional browser-based dispatch automation on `/dispatch`: auto-offer new
+  `REQUESTED` bookings and auto-retry `OFFERED` bookings once no offer is live.
+  It never auto-assigns a crew. It runs only while the `/dispatch` page is open and
+  is not a replacement for a backend scheduler.
 - Remaining role stubs/screens backed only by documented backend endpoints:
   - `/provider` — `GET /providers/me`
   - `/hospital` — `GET /hospitals/me/incoming`
@@ -102,6 +106,9 @@ Capabilities not exposed by documented list/detail endpoints are not invented:
   `GET /admin/crew-documents` would be needed).
 - No pending-document queue endpoint exists for review by status.
 - No admin transaction, savings or insurance list endpoints exist.
+- No backend scheduler or auto-dispatch worker exists. The `/dispatch` automation
+  is a client-side convenience that stops when the dispatch page closes; production
+  auto-dispatch needs a backend worker.
 
 Where a stub touches one of these areas it says so in the UI; no fake list or
 fake live state is rendered.
