@@ -25,6 +25,8 @@ async function signOut(): Promise<void> {
 
 <template>
   <div class="mm-shell">
+    <a class="mm-skip-link" href="#main-content">Skip to main content</a>
+
     <div class="mm-brand">
       <span class="mm-brand__mark" aria-hidden="true">M</span>
       <div>
@@ -62,7 +64,7 @@ async function signOut(): Promise<void> {
       </ul>
     </nav>
 
-    <main class="mm-main">
+    <main id="main-content" class="mm-main" tabindex="-1">
       <slot />
     </main>
   </div>
