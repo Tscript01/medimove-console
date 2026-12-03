@@ -16,7 +16,7 @@ import type { DispatchBookingSummary, DispatchOffer } from '~/types/console'
  */
 
 export type DispatchAutomationAction = 'offer' | 'retry'
-export type DispatchAutomationTone = 'success' | 'warning' | 'error'
+export type DispatchAutomationTone = 'success' | 'warning' | 'danger'
 
 export interface DispatchAutomationEvent {
   id: string
@@ -94,6 +94,7 @@ export function useDispatchAutomation(options: DispatchAutomationOptions) {
   const events = ref<DispatchAutomationEvent[]>([])
 
   let timer: ReturnType<typeof setInterval> | null = null
+  let disposed = false
   const cooldownUntil = new Map<string, number>()
   /** Known live-offer window, so a live offer is not re-read every tick. */
   const quietUntil = new Map<string, number>()
@@ -280,7 +281,7 @@ export function useDispatchAutomation(options: DispatchAutomationOptions) {
       } else if (isConcurrentChange(error)) {
         pushEvent(booking, 'offer', 'warning', 'Request changed before offers were sent; skipped this check.')
       } else {
-        pushEvent(booking, 'offer', 'error', error.message)
+        pushEvent(booking, 'offer', 'danger', error.message)
       }
       startCooldown(booking.id)
       return true
@@ -310,7 +311,7 @@ export function useDispatchAutomation(options: DispatchAutomationOptions) {
       } else if (isConcurrentChange(error)) {
         pushEvent(booking, 'retry', 'warning', 'Request changed before retry; skipped this check.')
       } else {
-        pushEvent(booking, 'retry', 'error', error.message)
+        pushEvent(booking, 'retry', 'danger', error.message)
       }
       startCooldown(booking.id)
       return true
@@ -330,7 +331,7 @@ export function useDispatchAutomation(options: DispatchAutomationOptions) {
       if (error.isNetworkError) throw error
       startCooldown(booking.id)
       if (!isConcurrentChange(error)) {
-        pushEvent(booking, 'retry', 'error', error.message)
+        pushEvent(booking, 'retry', 'danger', error.message)
       }
       return null
     }
@@ -390,16 +391,19 @@ export function useDispatchAutomation(options: DispatchAutomationOptions) {
       let offerReads = 0
 
       for (const booking of candidates) {
-        if (!online.value || actions >= MAX_ACTIONS_PER_TICK) break
-        // The operator may open a drawer or start an action while this loop runs.
+        if (disposed || !enabled.value || !online.value || actions >= MAX_ACTIONS_PER_TICK) break
+        // The operator may open a drawer, start an action, or turn automation off
+        // while this loop runs.
         if (options.isManualLocked(booking.id)) continue
 
         if (booking.status === 'REQUESTED') {
+          if (!autoOffer.value) continue
           if (await sendOffer(booking)) actions += 1
           continue
         }
 
         if (booking.status !== 'OFFERED') continue
+        if (!autoRetry.value) continue
         if (offerReads >= MAX_OFFER_READS_PER_TICK) break
         offerReads += 1
 
@@ -410,7 +414,7 @@ export function useDispatchAutomation(options: DispatchAutomationOptions) {
         if (await retryOffer(booking)) actions += 1
       }
 
-      if (actions > 0) options.onMutated?.()
+      if (!disposed && actions > 0) options.onMutated?.()
     } catch (caught) {
       lastError.value = toApiError(caught, 'The automatic dispatch check failed.')
     } finally {
@@ -474,6 +478,7 @@ export function useDispatchAutomation(options: DispatchAutomationOptions) {
   })
 
   onBeforeUnmount(() => {
+    disposed = true
     stopTimer()
     releaseLeadership()
     if (import.meta.client) {
